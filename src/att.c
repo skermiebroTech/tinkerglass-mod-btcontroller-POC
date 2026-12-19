@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "att.h"
+
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include "util.h"
+
+/* Bluetooth socket constants (the NDK ships no bluetooth headers). */
+#define AF_BT          31
+#define BTPROTO_L2CAP  0
+#define SOL_BT         274
+#define BT_SECURITY    4
+#define BT_SEC_MEDIUM  2
+
+typedef struct { uint8_t b[6]; } bdaddr_t;
+struct sockaddr_l2 {
+    unsigned short l2_family;
+    unsigned short l2_psm;
+    bdaddr_t       l2_bdaddr;
+    unsigned short l2_cid;
+    uint8_t        l2_bdaddr_type;
+};
+struct bt_security { uint8_t level, key_size; };
+
+/* ATT opcodes */
+#define OP_ERROR         0x01
+#define OP_FIND_INFO_REQ 0x04
+#define OP_FIND_INFO_RSP 0x05
+#define OP_WRITE_REQ     0x12
+#define OP_WRITE_RSP     0x13
+#define OP_NOTIFY        0x1b
+#define OP_INDICATE      0x1d
+#define OP_CONFIRM       0x1e
+
+#define UUID_CCC 0x2902
+
+void att_state_init(att_state *st) {
+    memset(st, 0, sizeof *st);
+    pthread_mutex_init(&st->lock, NULL);
+}
+
+static void decode(att_state *st, const uint8_t *p, int n);
+
+/* Receive one ATT PDU, but fold away any notification/indication that arrives
+ * first (the controller may already be streaming before we finish setup) by
+ * decoding it into st and reading on. Returns the length of the first non-report
+ * PDU (a response or error), or <= 0 on timeout / closed link. */
+static int recv_response(int fd, uint8_t *buf, int cap, att_state *st) {
+    for (;;) {
+        int n = recv(fd, buf, cap, 0);
+        if (n <= 0) return n;
+        if ((buf[0] == OP_NOTIFY || buf[0] == OP_INDICATE) && n >= 3) {
+            uint16_t h = (uint16_t)(buf[1] | (buf[2] << 8));
+            pthread_mutex_lock(&st->lock); st->report_handle = h; pthread_mutex_unlock(&st->lock);
+            decode(st, buf + 3, n - 3);
+            if (buf[0] == OP_INDICATE) { uint8_t c = OP_CONFIRM; send(fd, &c, 1, 0); }
+            continue;
+        }
+        return n;
+    }
+}
+
+static void parse_mac(const char *s, bdaddr_t *a) {
+    unsigned v[6] = { 0 };
+    sscanf(s, "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+    for (int i = 0; i < 6; i++) a->b[i] = (uint8_t)v[5 - i];   /* LSB first */
+}
+
+static void decode(att_state *st, const uint8_t *p, int n) {
+    int nch = (n - 1) / 2;
+    if (nch > TG_BTC_MAX_CHANNELS) nch = TG_BTC_MAX_CHANNELS;
+    pthread_mutex_lock(&st->lock);
+    st->byte0 = p[0];
+    st->nchan = nch;
+    for (int i = 0; i < nch; i++) st->chans[i] = p[1 + 2 * i] | (p[2 + 2 * i] << 8);
+    st->report_len = n < TG_BTC_REPORT_MAX_BYTES ? n : TG_BTC_REPORT_MAX_BYTES;
+    memcpy(st->report, p, (size_t)st->report_len);
+    st->count++;
+    pthread_mutex_unlock(&st->lock);
+}
+
+int att_run(const char *addr, int addr_kind, att_state *st, volatile int *stop) {
+    int fd = socket(AF_BT, SOCK_SEQPACKET, BTPROTO_L2CAP);
+    if (fd < 0) { snprintf(st->err, sizeof st->err, "socket: %s", strerror(errno)); return -1; }
+
+    struct bt_security sec = { BT_SEC_MEDIUM, 0 };
+    setsockopt(fd, SOL_BT, BT_SECURITY, &sec, sizeof sec);
+
+    struct sockaddr_l2 src;
+    memset(&src, 0, sizeof src);
+    src.l2_family = AF_BT; src.l2_cid = TG_BTC_ATT_CID; src.l2_bdaddr_type = 1;  /* local public */
+    if (bind(fd, (struct sockaddr *)&src, sizeof src) < 0) {
+        snprintf(st->err, sizeof st->err, "bind: %s", strerror(errno)); close(fd); return -1;
+    }
+
+    struct sockaddr_l2 dst;
+    memset(&dst, 0, sizeof dst);
+    dst.l2_family = AF_BT; dst.l2_cid = TG_BTC_ATT_CID;
+    dst.l2_bdaddr_type = (uint8_t)(addr_kind ? 2 : 1);   /* 1 public, 2 random */
+    parse_mac(addr, &dst.l2_bdaddr);
+    if (connect(fd, (struct sockaddr *)&dst, sizeof dst) < 0) {
+        snprintf(st->err, sizeof st->err, "connect: %s", strerror(errno)); close(fd); return -1;
+    }
+    btc_log("att connected + encrypted to %s", addr);
+
+    /* A timeout so setup never blocks forever if the server goes quiet. */
+    struct timeval tv = { 2, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+
+    uint8_t buf[600];
+    int n;
+
+    /* Enumerate handles; collect the CCC descriptors. */
+    uint16_t ccc[32]; int nccc = 0;
+    uint16_t start = 0x0001;
+    while (start) {
+        uint8_t req[5] = { OP_FIND_INFO_REQ, (uint8_t)start, (uint8_t)(start >> 8), 0xff, 0xff };
+        if (send(fd, req, 5, 0) < 0) break;
+        n = recv_response(fd, buf, sizeof buf, st);
+        if (n < 2 || buf[0] != OP_FIND_INFO_RSP) break;   /* OP_ERROR at the end */
+        int fmt = buf[1], step = (fmt == 1) ? 4 : 18;
+        uint16_t last = 0;
+        for (int i = 2; i + step <= n; i += step) {
+            uint16_t h = (uint16_t)(buf[i] | (buf[i + 1] << 8));
+            last = h;
+            if (fmt == 1) {
+                uint16_t uuid = (uint16_t)(buf[i + 2] | (buf[i + 3] << 8));
+                if (uuid == UUID_CCC && nccc < 32) ccc[nccc++] = h;
+            }
+        }
+        if (!last || last == 0xffff) break;
+        start = (uint16_t)(last + 1);
+    }
+    btc_log("att enumerated, %d CCC descriptor(s)", nccc);
+
+    /* Enable notifications on every CCC. */
+    for (int i = 0; i < nccc; i++) {
+        uint8_t w[5] = { OP_WRITE_REQ, (uint8_t)ccc[i], (uint8_t)(ccc[i] >> 8), 0x01, 0x00 };
+        if (send(fd, w, 5, 0) < 0) break;
+        recv_response(fd, buf, sizeof buf, st);   /* the Write Response (or an error) */
+    }
+
+    pthread_mutex_lock(&st->lock);
+    st->connected = 1; st->err[0] = 0;
+    pthread_mutex_unlock(&st->lock);
+
+    /* Read the report stream; a shorter receive timeout lets us check *stop. */
+    tv.tv_sec = 0; tv.tv_usec = 300000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    while (!*stop) {
+        n = recv(fd, buf, sizeof buf, 0);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+            break;   /* link dropped */
+        }
+        if (n == 0) break;
+        if ((buf[0] == OP_NOTIFY || buf[0] == OP_INDICATE) && n >= 3) {
+            uint16_t h = (uint16_t)(buf[1] | (buf[2] << 8));
+            pthread_mutex_lock(&st->lock);
+            st->report_handle = h;
+            pthread_mutex_unlock(&st->lock);
+            decode(st, buf + 3, n - 3);
+            if (buf[0] == OP_INDICATE) { uint8_t c = OP_CONFIRM; send(fd, &c, 1, 0); }
+        }
+    }
+
+    pthread_mutex_lock(&st->lock);
+    st->connected = 0;
+    pthread_mutex_unlock(&st->lock);
+    close(fd);
+    btc_log("att link closed");
+    return 0;
+}

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://tinkerglass.org/contract/mod.schema.json",
+  "schema": 3,
+  "platforms": {
+    "zv902": "1.0.1600"
+  },
+  "sdk": "^1.1.0",
+  "id": "skermiebrotech_btcontroller",
+  "name": "Bluetooth controller",
+  "version": "0.1.0",
+  "summary": "Watch a Bluetooth LE controller, or the goggles' own radio controller, live on screen.",
+  "description": "A proof of concept with two read-only live views. The Bluetooth view brings up the goggles' own Bluetooth radio as a standard LE controller, searches for Bluetooth Low Energy gamepads and radios (for example an ELRS radio in BLE-joystick mode), connects to the one you choose, and reads its HID-over-GATT report. The DJI view reads the goggles' own radio controller: it watches the firmware's stick uplink passively and shows the sticks and switches. The screen shows every channel live as a bar. Both views read only; neither sends anything to a controller or an aircraft. See docs/BLUETOOTH.md and docs/DJI-CONTROLLER.md.",
+  "authors": [
+    {
+      "name": "Skermiebro Tech Tips",
+      "github": "https://github.com/skermiebroTech"
+    }
+  ],
+  "license": "AGPL-3.0-or-later",
+  "maturity": "alpha",
+  "default": false,
+  "capabilities": [
+    "starts the firmware's Bluetooth radio driver and attaches it to the kernel as a standard LE controller (hci0), which runs until the goggles restart",
+    "stops the firmware's own Bluetooth daemon while it uses the controller, so Bluetooth audio does not work until the goggles restart",
+    "searches for Bluetooth Low Energy devices and connects to the one you choose",
+    "reads the connected controller's HID-over-GATT report characteristic and shows its channels on the goggles' screen",
+    "reads the goggles' own radio controller: traces the firmware's stick-uplink program with strace and decodes the sticks and switches, which slows that uplink while the view is open",
+    "sends nothing to a controller or to any aircraft, and injects nothing into the firmware's uplink; it is read only",
+    "reads the buttons while its screen is open"
+  ],
+  "build": {
+    "bins": {
+      "btmon": {
+        "src": [
+          "src/*.c"
+        ],
+        "libs": [],
+        "use": [
+          "ui"
+        ]
+      }
+    }
+  },
+  "menu": [
+    {
+      "label": "Bluetooth controller",
+      "subtitle": "Connect a BLE gamepad and watch its axes",
+      "run": "btmon",
+      "priority": 300,
+      "kind": "app",
+      "page_label": "Open"
+    }
+  ],
+  "config": {
+    "controller": {
+      "type": "string",
+      "label": "Controller address",
+      "default": "",
+      "help": "The Bluetooth address of a controller to connect to directly, for example 00:4B:12:D5:C4:0E. Leave empty to search and pick one on the goggles."
+    },
+    "address_kind": {
+      "type": "enum",
+      "label": "Address kind",
+      "default": "public",
+      "options": ["public", "random"],
+      "help": "Most BLE controllers use a public address. If a direct connection times out, try random."
+    }
+  },
+  "home": {
+    "order": 410,
+    "glyph": "devices",
+    "idle": "Off",
+    "hint": "Open Bluetooth controller in the tinkerglass menu",
+    "logs": [
+      {
+        "label": "BT controller",
+        "file": "btcontroller.log"
+      }
+    ]
+  },
+  "page": {
+    "status": true
+  },
+  "links": {
+    "source": "https://github.com/skermiebroTech/tinkerglass-mod-btcontroller",
+    "issues": "https://github.com/skermiebroTech/tinkerglass-mod-btcontroller/issues"
+  }
+}

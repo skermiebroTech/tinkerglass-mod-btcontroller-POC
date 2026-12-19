@@ -1,0 +1,33 @@
+{
+  "$schema": "https://tinkerglass.org/contract/mod-contract.schema.json",
+  "$comment": "The Bluetooth controller mod's own values (src/*.c); docs/mods.md \"A mod's own contract\". bt_*: the firmware's Bluetooth radio parts the mod brings up (the serial-link kernel module, its device, and hciattach's type and speed), and the sysfs node that shows the attached controller. dji_bt_app: the firmware's own Bluetooth daemon, stopped while the mod drives the controller. report_handle: the GATT attribute handle of the HID input Report value on the ELRS joystick seen on hardware; the mod discovers the handle at run time and falls back to this. tool_*: the firmware's BlueZ command-line tools the mod runs to reset and connect the controller. scan_s: how long a search runs. status_file/log_file: in the run dir (mod.json home names them too).",
+  "btc": {
+    "bt_module": "/system/lib/modules/sprdbt_tty.ko",
+    "bt_tty": "/dev/ttyBT0",
+    "bt_tty_type": "sprd",
+    "bt_tty_speed": "3000000",
+    "bt_hci": "/sys/class/bluetooth/hci0",
+    "dji_bt_app": "bt_light_bluez_app",
+    "tool_hciattach": "hciattach",
+    "tool_hciconfig": "hciconfig",
+    "tool_hcitool": "hcitool",
+    "tool_btmgmt": "btmgmt",
+    "tool_insmod": "insmod",
+    "tool_timeout": "timeout",
+    "att_cid": 4,
+    "report_handle": 39,
+    "gfsk_agent": "dji_gfsk_agent",
+    "tool_strace": "strace",
+    "gfsk_fd": 13,
+    "gfsk_len": 37,
+    "stick_center": 1024,
+    "stick_lo": 364,
+    "stick_hi": 1684,
+    "max_channels": 16,
+    "report_max_bytes": 64,
+    "scan_s": 6,
+    "status_file": "status",
+    "log_file": "btcontroller.log",
+    "log_max_bytes": 65536
+  }
+}
