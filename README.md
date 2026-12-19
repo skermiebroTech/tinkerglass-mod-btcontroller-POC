@@ -84,8 +84,10 @@ of the uplink, the stick and switch bytes, and the read method are in
 ## Limits
 
 - One view at a time.
-- **Bluetooth:** the controller must accept Just-Works pairing. The kernel's own LE discovery
-  (`btmgmt`/`bluetoothd`) drops LE-only advertisers on this chip, so the search uses raw HCI
+- **Bluetooth:** the controller must accept Just-Works pairing. On this chip LE is off in the
+  management layer after bring-up, so the mod enables it (`btmgmt le on`, bondable, Just Works);
+  without that the kernel never runs pairing and the encrypted link never forms. The kernel's own
+  LE discovery (`btmgmt`/`bluetoothd`) also drops LE-only advertisers, so the search uses raw HCI
   scanning; a controller that advertises rarely may need a second search. While in use, Bluetooth
   audio stops.
 - **DJI:** the sticks and switches only carry data while the controller, and for the switches an

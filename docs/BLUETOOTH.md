@@ -40,9 +40,10 @@ insmod /system/lib/modules/sprdbt_tty.ko
 hciattach -n /dev/ttyBT0 sprd 3000000
 ```
 
-After this the kernel has a standard BlueZ `hci0` (BlueZ 5.37, BR/EDR + LE, LE enabled). The mod
-does these steps itself in `src/ble.c` (`ble_bringup`), skipping any step already done. `hci0`
-stays up until the goggles restart.
+After this the kernel has a standard BlueZ `hci0` (BlueZ 5.37, BR/EDR + LE). On this chip LE is
+**off in the management layer** after the attach (`btmgmt info` shows `br/edr` only), so `ble_bringup`
+then enables it (see "Connecting"). The mod does these steps itself in `src/ble.c` (`ble_bringup`),
+skipping any step already done. `hci0` stays up until the goggles restart.
 
 ## Scanning
 
@@ -60,24 +61,42 @@ So the mod scans with `hcitool lescan` and parses the address and name (`ble_sca
   `cmd 0x08 0x000C 00 00` if a later connect misbehaves;
 - `btmgmt` and `hciconfig -a` hang if run without `</dev/null`.
 
-## Connecting — the busy-slot problem
+## Connecting — the kernel must manage LE for pairing to run
 
-A direct L2CAP connect often failed with `EBUSY` and emitted no HCI connect. The cause: the single
-LE-connection slot was held by a **pending background auto-connect** to a bonded device (the
-goggles' own paired headphones were bonded to the adapter). The fix is to make the link with a
-**direct** HCI create connection, after a clean power-cycle, and then let the ATT socket reuse the
-link that already exists:
+The link itself comes up fine: `hcitool lecc <ADDR>` sends an HCI create-connection, the controller
+answers, and a healthy LE link exists (feature exchange, parameter negotiation, data-length
+extension all succeed). But the **encrypted** ATT channel would not form — the link stayed up with
+no pairing and no GATT, then closed.
+
+An HCI capture (`btmon`) showed why: after the link came up, the kernel sent **no SMP pairing
+request at all**. The reason is in `btmgmt info` — after the attach the adapter's current settings
+are `br/edr` only, with **LE off in the management layer**. Raw HCI (`lecc`) can still make a link,
+but the kernel only drives LE pairing (SMP) when LE is enabled in `mgmt`. With LE off, no pairing
+runs, so the encrypted channel HID-over-GATT needs never opens.
+
+The fix is to enable LE in `mgmt` and make the adapter pair with Just Works, once at bring-up:
 
 ```sh
-btmgmt power off </dev/null ; btmgmt power on </dev/null   # clean slate
-hcitool lecc <ADDR>                                        # direct HCI create-connection
-hcitool con                                                # expect: state 7 (connected)
-# now open the L2CAP ATT socket; it reuses the connected link instead of starting a new create
+btmgmt power off </dev/null
+btmgmt le on </dev/null          # the key step: let the kernel manage LE and run SMP
+btmgmt bondable on </dev/null    # allow bonding
+btmgmt io-cap 3 </dev/null       # NoInputNoOutput -> Just Works pairing
+btmgmt power on </dev/null
 ```
 
-The mod does this in `ble_reset` (power-cycle) and `ble_connect` (`hcitool lecc`). The controller
-that was tested used a **public** address (type 1); a random address (type 2) timed out for it.
-The mod's **Address kind** option covers both.
+These settings persist across later power-cycles. `ble_bringup` runs them (`le_mgmt_setup`). After
+that the connect is ordinary:
+
+```sh
+btmgmt power off </dev/null ; btmgmt power on </dev/null   # clean slate (ble_reset)
+hcitool lecc <ADDR>                                        # create the link (ble_connect)
+# open the L2CAP ATT socket with BT_SECURITY_MEDIUM; the kernel now runs Just Works SMP,
+# the link becomes AUTH ENCRYPT, and GATT enumeration proceeds
+```
+
+The mod does the power-cycle in `ble_reset` and the `lecc` in `ble_connect`. The controller that
+was tested used a **public** address (type 1); a random address (type 2) timed out for it. The
+mod's **Address kind** option covers both.
 
 ## Reading — HID over GATT (HOGP)
 
@@ -92,7 +111,9 @@ A HID controller exposes its inputs through the GATT HID service:
 | Protocol Mode | `0x2a4e` |
 
 HOGP **requires an encrypted link**. The mod opens the ATT channel on the kernel's fixed L2CAP
-channel (CID 4) and asks for encryption; the kernel then does the Just-Works SMP pairing itself:
+channel (CID 4) and asks for encryption; the kernel then does the Just-Works SMP pairing itself
+(this works only because bring-up enabled LE in `mgmt` and made the adapter bondable — see
+"Connecting"):
 
 ```c
 int fd = socket(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP);   /* AF_BLUETOOTH = 31 */
