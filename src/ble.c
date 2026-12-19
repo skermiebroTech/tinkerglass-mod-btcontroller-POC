@@ -105,19 +105,31 @@ int ble_bringup(char *err, size_t cap) {
     return 0;
 }
 
+/* Turn LE scan off at the HCI level (Set Scan Enable: enable 0, filter_dup 0).
+ * A `timeout`-killed `hcitool lescan` leaves scan enabled on this controller,
+ * and a later lescan then fails silently and finds nothing; a power-cycle does
+ * not always clear it. So clear it explicitly before and after a scan. */
+static void le_scan_off(void) {
+    char *cmd[] = { (char *)TG_BTC_TOOL_HCITOOL, "cmd", "0x08", "0x000C", "00", "00", NULL };
+    run_wait(cmd);
+}
+
 int ble_reset(void) {
     char secs[] = "4";
     char *off[] = { (char *)TG_BTC_TOOL_TIMEOUT, secs, (char *)TG_BTC_TOOL_BTMGMT, "power", "off", NULL };
     char *on[]  = { (char *)TG_BTC_TOOL_TIMEOUT, secs, (char *)TG_BTC_TOOL_BTMGMT, "power", "on", NULL };
+    le_scan_off();
     run_wait(off);
     wait_ms(800);
     run_wait(on);
     wait_ms(800);
+    le_scan_off();
     return 0;
 }
 
 int ble_connect(const char *addr, int addr_kind) {
     if (!ble_address_ok(addr)) return -1;
+    le_scan_off();   /* an active scan blocks a direct connect on this controller */
     char to[] = "12";
     char *pub[] = { (char *)TG_BTC_TOOL_TIMEOUT, to, (char *)TG_BTC_TOOL_HCITOOL, "lecc", (char *)addr, NULL };
     char *rnd[] = { (char *)TG_BTC_TOOL_TIMEOUT, to, (char *)TG_BTC_TOOL_HCITOOL, "lecc", "--random", (char *)addr, NULL };
@@ -150,18 +162,22 @@ void ble_disconnect(const char *addr) {
 }
 
 int ble_scan(ble_dev *out, int max, int secs) {
+    le_scan_off();   /* clear any stuck scan state so lescan can start */
     char cmd[160], ss[8];
     snprintf(ss, sizeof ss, "%d", secs);
     snprintf(cmd, sizeof cmd, "%s %s %s lescan --duplicates 2>/dev/null",
              TG_BTC_TOOL_TIMEOUT, ss, TG_BTC_TOOL_HCITOOL);
     FILE *f = popen(cmd, "r");
-    if (!f) return -1;
+    if (!f) { le_scan_off(); return -1; }
     int n = 0;
     char line[256];
     while (fgets(line, sizeof line, f)) {
-        if (!ble_address_ok(line) || line[17] != ' ') continue;   /* "AA:.. name" or "AA:.. (unknown)" */
+        /* a scan line is "AA:BB:CC:DD:EE:FF <name>"; check only the 17-char prefix
+         * (ble_address_ok needs an exact length, so test a copy of the prefix) */
+        if (strlen(line) < 18 || line[17] != ' ') continue;
         char addr[18];
         memcpy(addr, line, 17); addr[17] = 0;
+        if (!ble_address_ok(addr)) continue;
         char *name = line + 18;
         name[strcspn(name, "\r\n")] = 0;
         int unknown = (strcmp(name, "(unknown)") == 0);
@@ -177,6 +193,7 @@ int ble_scan(ble_dev *out, int max, int secs) {
             snprintf(out[at].name, sizeof out[at].name, "%s", name);
     }
     pclose(f);
+    le_scan_off();   /* leave scan off so the following connect is not blocked */
     /* stable partition: named devices first, order preserved within each group */
     ble_dev tmp[64];
     int m = n < 64 ? n : 64, k = 0;

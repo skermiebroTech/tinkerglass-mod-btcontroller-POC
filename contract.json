@@ -25,7 +25,7 @@
     "stick_hi": 1684,
     "max_channels": 16,
     "report_max_bytes": 64,
-    "scan_s": 6,
+    "scan_s": 8,
     "status_file": "status",
     "log_file": "btcontroller.log",
     "log_max_bytes": 65536
