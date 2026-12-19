@@ -54,6 +54,9 @@ Mod ID: `skermiebrotech_btcontroller`. Licence: AGPL-3.0-or-later.
 2. A list shows the BLE devices that were found, named devices first. **Up**/**down** to move,
    **OK** to connect.
 3. The screen shows the channels live, one bar each, with the controller's button bits below.
+   If the controller sends a HID Report Map, the mod parses it, labels the axes by usage (for
+   example `X`, `Y`, `Rz`, `Hat`) and shows the buttons from the descriptor. A controller without
+   a usable map falls back to the ELRS joystick layout, with generic labels (`ch 0`, `ch 1`, …).
 
 To skip the search, set the controller on the mod's page:
 
@@ -66,8 +69,9 @@ unpairs it, clears the saved address, and returns to the menu, so the next launc
 menu instead of reconnecting.
 
 While this view runs, the firmware's own Bluetooth daemon is stopped, so Bluetooth audio does not
-work until the goggles restart. The channel labels are generic (`ch 0`, `ch 1`, …): the meaning
-of each channel depends on the radio and its mix, so the mod does not guess it. Full detail is in
+work until the goggles restart. For a controller with a HID Report Map, the axis labels come from
+the descriptor's usages. For the fallback layout the labels are generic (`ch 0`, `ch 1`, …),
+because the meaning of each channel depends on the radio and its mix. Full detail is in
 **[docs/BLUETOOTH.md](docs/BLUETOOTH.md)**.
 
 ## The DJI controller view
@@ -113,7 +117,11 @@ One `bin` (`btmon`) that uses the UI toolkit. The sources:
 - `src/main.c` — the app: the menu, the two views, the reader threads, the live-axis drawing, and
   the status file.
 - `src/ble.c` / `ble.h` — the Bluetooth link layer: bring-up, reset, scan, connect, disconnect.
-- `src/att.c` / `att.h` — a small ATT/GATT client over an L2CAP socket, with the HID decode.
+- `src/att.c` / `att.h` — a small ATT/GATT client over an L2CAP socket: enumeration, Report Map
+  read, notification setup, and the live report decode.
+- `src/hid.c` / `hid.h` — the HID Report Map parser and report decoder for standard BLE HID
+  gamepads.
+- `tests/hid_test.c` — a host test for the Report Map parser and decoder.
 - `src/gfsk.c` / `gfsk.h` — the DJI reader: `strace` on the uplink program, with the stick and
   switch decode.
 - `contract.json` → `gen/tg_skermiebrotech_btcontroller_contract.h` — device paths, the firmware
@@ -122,6 +130,12 @@ One `bin` (`btmon`) that uses the UI toolkit. The sources:
 The program only needs `libc`, `libm` and `libdl`, so you can also test it on its own, without a
 full install: build, push `bin/btmon` to `/data/local/tmp/`, and run it with `TG_RUN_DIR` and
 `TG_CONFIG_FILE` set, as a menu launch would.
+
+Run the host test for the HID parser with:
+
+```sh
+cc -I gen -I src tests/hid_test.c src/hid.c -o /tmp/hid_test && /tmp/hid_test
+```
 
 ## Validation
 
@@ -137,6 +151,7 @@ Not yet validated on hardware:
 
 - The on-screen Bluetooth **device picker** (the scan is proven; selecting a device with the
   goggles' buttons was driven over ADB in this test, not with the physical buttons).
+- A standard BLE HID gamepad with a HID Report Map (the parser and decoder pass the host test).
 - Bluetooth controllers other than the ELRS BLE Joystick.
 - The DJI switch/dial bytes while an aircraft is connected (the sticks were confirmed).
 
@@ -167,7 +182,7 @@ Not yet validated on hardware:
 ## Open items
 
 - Drive and validate the Bluetooth picker with the physical buttons.
-- Try a standard BLE HID gamepad, which may send a HID Report Map that needs real parsing.
+- Validate a standard BLE HID gamepad on hardware.
 - Confirm the DJI switch and dial bytes on a connected aircraft, and label the momentary buttons.
 - Output — forwarding a controller's inputs over the goggle link to fly an aircraft — is a
   **separate mod**, not this one. This mod stays read-only.

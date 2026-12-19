@@ -200,10 +200,13 @@ static void draw_axes(tg_ui *ui, att_state *src, const char *title, const char *
                       const char *const *labels, const char *unit, const char *waiting,
                       const char *caution, const char *footer) {
     int connected, nchan, chans[TG_BTC_MAX_CHANNELS];
-    unsigned char byte0; unsigned long count; char err[96];
+    unsigned int buttons; int nbuttons; unsigned long count; char err[96];
+    char axis_labels[TG_BTC_MAX_CHANNELS][12];
     pthread_mutex_lock(&src->lock);
-    connected = src->connected; nchan = src->nchan; byte0 = src->byte0; count = src->count;
+    connected = src->connected; nchan = src->nchan; count = src->count;
+    buttons = src->buttons; nbuttons = src->nbuttons;
     memcpy(chans, src->chans, sizeof chans);
+    memcpy(axis_labels, src->labels, sizeof axis_labels);
     snprintf(err, sizeof err, "%s", src->err);
     pthread_mutex_unlock(&src->lock);
 
@@ -231,6 +234,7 @@ static void draw_axes(tg_ui *ui, att_state *src, const char *title, const char *
         int y = top + i * rowh;
         char lbl[24];
         if (labels && i < 16) snprintf(lbl, sizeof lbl, "%s", labels[i]);
+        else if (axis_labels[i][0]) snprintf(lbl, sizeof lbl, "%s", axis_labels[i]);
         else snprintf(lbl, sizeof lbl, "ch %d", i);
         tg_ui_text(ui, TG_FONT_MONO, left, y + (barh - tg_ui_line_height(ui, TG_FONT_MONO)) / 2, lbl, C_MUT);
 
@@ -254,9 +258,11 @@ static void draw_axes(tg_ui *ui, att_state *src, const char *title, const char *
     if (!labels && by < 1080 - 96) {   /* BLE: show the button bitfield */
         char bits[64] = "buttons ";
         int p = (int)strlen(bits);
-        for (int b = 7; b >= 0 && p < 60; b--) bits[p++] = ((byte0 >> b) & 1) ? '1' : '0';
+        int nb = nbuttons > 0 ? nbuttons : 8;
+        if (nb > TG_BTC_HID_MAX_BUTTONS) nb = TG_BTC_HID_MAX_BUTTONS;
+        for (int b = nb - 1; b >= 0 && p < 60; b--) bits[p++] = ((buttons >> b) & 1u) ? '1' : '0';
         bits[p] = 0;
-        tg_ui_text(ui, TG_FONT_MONO, left, by, bits, byte0 ? C_MOVE : C_MUT);
+        tg_ui_text(ui, TG_FONT_MONO, left, by, bits, buttons ? C_MOVE : C_MUT);
     }
 
     if (caution)
@@ -273,9 +279,11 @@ static void draw_pick(tg_ui *ui, int sel, int ndev) {
     tg_ui_text(ui, TG_FONT_BODY, 80, 118, sub, C_MUT);
 
     int top = 210, rowh = 86, left = 80, right = TG_UI_W - 80;
-    for (int i = 0; i < ndev; i++) {
-        int y = top + i * rowh;
-        if (y > 1080 - 130) break;
+    int maxrows = ((1080 - 130 - top) / rowh) + 1;
+    if (maxrows < 1) maxrows = 1;
+    int first = sel >= maxrows ? sel - maxrows + 1 : 0;
+    for (int i = first; i < ndev && i < first + maxrows; i++) {
+        int y = top + (i - first) * rowh;
         if (i == sel) tg_ui_rect(ui, left - 20, y - 10, right - left + 40, rowh - 12, 16, C_SEL);
         tg_ui_text(ui, TG_FONT_STRONG, left, y, g_devs[i].name[0] ? g_devs[i].name : "(no name)",
                    i == sel ? 0xffffffffu : C_TXT);

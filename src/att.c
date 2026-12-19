@@ -34,13 +34,19 @@ struct bt_security { uint8_t level, key_size; };
 #define OP_ERROR         0x01
 #define OP_FIND_INFO_REQ 0x04
 #define OP_FIND_INFO_RSP 0x05
+#define OP_READ_REQ      0x0a
+#define OP_READ_RSP      0x0b
+#define OP_READ_BLOB_REQ 0x0c
+#define OP_READ_BLOB_RSP 0x0d
 #define OP_WRITE_REQ     0x12
 #define OP_WRITE_RSP     0x13
 #define OP_NOTIFY        0x1b
 #define OP_INDICATE      0x1d
 #define OP_CONFIRM       0x1e
 
-#define UUID_CCC 0x2902
+#define UUID_CCC        0x2902
+#define UUID_CHAR_DECL  0x2803
+#define UUID_REPORT_MAP 0x2a4b
 
 void att_state_init(att_state *st) {
     memset(st, 0, sizeof *st);
@@ -75,16 +81,76 @@ static void parse_mac(const char *s, bdaddr_t *a) {
 }
 
 static void decode(att_state *st, const uint8_t *p, int n) {
-    int nch = (n - 1) / 2;
-    if (nch > TG_BTC_MAX_CHANNELS) nch = TG_BTC_MAX_CHANNELS;
+    int chans[TG_BTC_MAX_CHANNELS];
+    int nch;
+    unsigned int buttons;
+    int nbuttons;
+    int ok = 0;
+
     pthread_mutex_lock(&st->lock);
+    if (st->have_map) {
+        memset(chans, 0, sizeof chans);
+        ok = hid_decode(&st->hid, p, n, chans, &nch, &buttons, &nbuttons);
+    } else {
+        nch = (n - 1) / 2;
+        if (nch > TG_BTC_MAX_CHANNELS) nch = TG_BTC_MAX_CHANNELS;
+        if (nch < 0) nch = 0;
+        buttons = p[0];
+        nbuttons = 8;
+        for (int i = 0; i < nch; i++)
+            chans[i] = p[1 + 2 * i] | (p[2 + 2 * i] << 8);
+        ok = 1;
+    }
+    if (!ok) {
+        pthread_mutex_unlock(&st->lock);
+        return;   /* a notification that does not belong to the input report */
+    }
     st->byte0 = p[0];
+    st->buttons = buttons;
+    st->nbuttons = nbuttons;
     st->nchan = nch;
-    for (int i = 0; i < nch; i++) st->chans[i] = p[1 + 2 * i] | (p[2 + 2 * i] << 8);
+    memcpy(st->chans, chans, sizeof chans);
     st->report_len = n < TG_BTC_REPORT_MAX_BYTES ? n : TG_BTC_REPORT_MAX_BYTES;
     memcpy(st->report, p, (size_t)st->report_len);
     st->count++;
     pthread_mutex_unlock(&st->lock);
+}
+
+/* Read one attribute value (short read). Returns bytes read, or -1. */
+static int att_read(int fd, uint16_t handle, uint8_t *out, int cap, att_state *st) {
+    uint8_t req[3] = { OP_READ_REQ, (uint8_t)handle, (uint8_t)(handle >> 8) };
+    if (send(fd, req, 3, 0) < 0) return -1;
+    uint8_t buf[600];
+    int n = recv_response(fd, buf, sizeof buf, st);
+    if (n < 1 || buf[0] != OP_READ_RSP) return -1;
+    int len = n - 1;
+    if (len > cap) len = cap;
+    memcpy(out, buf + 1, (size_t)len);
+    return len;
+}
+
+/* Read a long attribute value with Read Blob requests until the server returns
+ * a short chunk or an error. Returns total bytes, or -1. */
+static int att_read_long(int fd, uint16_t handle, uint8_t *out, int cap, att_state *st) {
+    int total = att_read(fd, handle, out, cap, st);
+    if (total <= 0) return total;
+    int prev = total;
+    while (total < cap) {
+        uint8_t req[5] = { OP_READ_BLOB_REQ, (uint8_t)handle, (uint8_t)(handle >> 8),
+                           (uint8_t)total, (uint8_t)(total >> 8) };
+        if (send(fd, req, 5, 0) < 0) break;
+        uint8_t buf[600];
+        int n = recv_response(fd, buf, sizeof buf, st);
+        if (n < 1 || buf[0] != OP_READ_BLOB_RSP) break;
+        int len = n - 1;
+        if (len <= 0) break;
+        if (len > cap - total) len = cap - total;
+        memcpy(out + total, buf + 1, (size_t)len);
+        total += len;
+        if (len < prev) break;
+        prev = len;
+    }
+    return total;
 }
 
 /* Open an encrypted ATT (L2CAP CID 4) channel to addr. Returns the fd, or -1 with
@@ -139,8 +205,10 @@ int att_run(const char *addr, int addr_kind, att_state *st, volatile int *stop) 
     uint8_t buf[600];
     int n;
 
-    /* Enumerate handles; collect the CCC descriptors. */
+    /* Enumerate handles; collect the CCC descriptors and characteristic
+     * declarations (the latter identify the HID Report Map value handle). */
     uint16_t ccc[32]; int nccc = 0;
+    uint16_t decl[64]; int ndecl = 0;
     uint16_t start = 0x0001;
     while (start) {
         uint8_t req[5] = { OP_FIND_INFO_REQ, (uint8_t)start, (uint8_t)(start >> 8), 0xff, 0xff };
@@ -155,12 +223,48 @@ int att_run(const char *addr, int addr_kind, att_state *st, volatile int *stop) 
             if (fmt == 1) {
                 uint16_t uuid = (uint16_t)(buf[i + 2] | (buf[i + 3] << 8));
                 if (uuid == UUID_CCC && nccc < 32) ccc[nccc++] = h;
+                else if (uuid == UUID_CHAR_DECL && ndecl < 64) decl[ndecl++] = h;
             }
         }
         if (!last || last == 0xffff) break;
         start = (uint16_t)(last + 1);
     }
-    btc_log("att enumerated, %d CCC descriptor(s)", nccc);
+    btc_log("att enumerated, %d CCC descriptor(s), %d characteristic(s)", nccc, ndecl);
+
+    /* Find the HID Report Map characteristic and parse its descriptor. */
+    pthread_mutex_lock(&st->lock);
+    st->have_map = 0;
+    memset(st->labels, 0, sizeof st->labels);
+    pthread_mutex_unlock(&st->lock);
+    uint16_t map_handle = 0;
+    for (int i = 0; i < ndecl && !map_handle; i++) {
+        uint8_t d[32];
+        int dn = att_read(fd, decl[i], d, sizeof d, st);
+        if (dn < 5) continue;
+        uint8_t props = d[0];
+        uint16_t vh = (uint16_t)(d[1] | (d[2] << 8));
+        uint16_t uuid = (uint16_t)(d[3] | (d[4] << 8));
+        if (uuid == UUID_REPORT_MAP && (props & 0x02)) map_handle = vh;
+    }
+    if (map_handle) {
+        uint8_t desc[TG_BTC_HID_MAP_MAX_BYTES];
+        int dlen = att_read_long(fd, map_handle, desc, sizeof desc, st);
+        hid_map map;
+        if (dlen > 0 && hid_parse(desc, dlen, &map) == 0) {
+            pthread_mutex_lock(&st->lock);
+            st->hid = map;
+            st->have_map = 1;
+            st->nbuttons = map.nbuttons;
+            memcpy(st->labels, map.labels, sizeof st->labels);
+            pthread_mutex_unlock(&st->lock);
+            btc_log("hid report map parsed: %d byte(s), %d channel(s), %d button(s)",
+                    dlen, map.nchan, map.nbuttons);
+        } else {
+            btc_log("hid report map rejected (%d byte(s)); using ELRS layout", dlen);
+        }
+    } else {
+        btc_log("no HID report map; using ELRS layout");
+    }
 
     /* Enable notifications on every CCC. */
     for (int i = 0; i < nccc; i++) {

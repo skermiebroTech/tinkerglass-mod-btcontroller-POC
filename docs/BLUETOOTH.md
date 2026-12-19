@@ -127,9 +127,12 @@ The NDK ships no `<bluetooth/*.h>`, so `src/att.c` defines the few structs and c
 
 Once the channel is up and encrypted, the mod:
 
-1. **enumerates** the attribute handles with ATT *Find Information* requests (`0x04`/`0x05`);
-2. **enables notifications** by writing `0x0001` to every CCC descriptor (*Write Request* `0x12`);
-3. **reads** the input-report stream from *Handle Value Notification* PDUs (`0x1b`).
+1. **enumerates** the attribute handles with ATT *Find Information* requests (`0x04`/`0x05`),
+   collecting every CCC descriptor and characteristic declaration;
+2. **reads the HID Report Map** (`0x2a4b`) when the controller has one, using *Read Request*
+   (`0x0a`) and *Read Blob Request* (`0x0c`) for long values;
+3. **enables notifications** by writing `0x0001` to every CCC descriptor (*Write Request* `0x12`);
+4. **reads** the input-report stream from *Handle Value Notification* PDUs (`0x1b`).
 
 ### A gotcha: notifications during setup
 
@@ -144,8 +147,17 @@ whether or not the controller is already streaming, and no early reports are los
 
 ## The report on the screen
 
-On the ELRS BLE Joystick that was tested, each notification is a 17-byte HID input report on one
-handle (`0x0027`):
+If the controller has a HID Report Map, the mod parses its input items (`src/hid.c`). It tracks the
+report ID, bit offset, field width, logical range and usage of each input field. On each
+notification it decodes the matching report ID into axis channels (normalized to 0..32767) and a
+button bitfield. Generic Desktop usages give the labels (`X`, `Y`, `Z`, `Rx`, `Ry`, `Rz`, `Slider`,
+`Dial`, `Wheel`, `Hat`); an unknown axis or an array field shows as `ch N`. The view shows up to 16
+axes and 32 buttons. When a controller has several input reports, the mod decodes the report with
+the most axes (then buttons); secondary notifications do not reset the view.
+
+When the controller has no Report Map, or the map cannot be parsed, the mod uses the ELRS joystick
+layout. On the ELRS BLE Joystick that was tested, each notification is a 17-byte HID input report
+on one handle (`0x0027`):
 
 - **byte 0** — a bitfield of momentary buttons (the `buttons` row on the screen);
 - **bytes 1..16** — eight 16-bit little-endian channels, value about 19..32767, centre near
