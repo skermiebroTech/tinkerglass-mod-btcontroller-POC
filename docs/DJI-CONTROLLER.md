@@ -92,6 +92,29 @@ the shared state the screen draws. On the screen the channels are labelled **Rol
 The reader runs `strace` in its own child process and kills it when you leave the view, so the
 uplink returns to full rate.
 
+## Why strace, and not a direct read or a kernel tap
+
+Two faster-looking routes were tried on hardware and rejected.
+
+**A direct read of `/dev/slave_nrf52810_rx`.** The node is root-only; the mod runs as root, so it
+can open it and read the `96 14` frames straight from the driver, with no `strace` slowdown. But
+the node is a **shared, consuming queue**: each frame goes to exactly one reader, not a broadcast
+copy. Two independent readers prove it — one reader drained 200 records in ~2.3 s, while two
+readers at once took ~4.8 s each, so each got about half. `dji_gfsk_agent` is the other reader, so
+a direct reader **steals the control frames the agent needs** — worse than `strace`, which leaves
+every frame with the agent and only slows it. (`/dev/master_nrf52810_rx` reads return all-zero
+records: the agent opens it but it carries no controller data.)
+
+**An in-kernel tap (ftrace/kprobe) on the agent's `read`.** A kprobe would observe the bytes
+without consuming them — the ideal non-stealing, full-rate monitor. This firmware's kernel does not
+allow it: it is a `PREEMPT_RT` 5.4.123 build with the tracing infrastructure stripped out. There is
+no `tracefs` (not in `/proc/filesystems`, and a manual mount fails), no `kprobe_events`, and
+`/proc/kallsyms` is empty even with `kptr_restrict=0`. So no standard in-kernel tap is available
+without shipping a custom kernel module, which this mod does not do.
+
+So `strace` on the agent is the one method that reads every frame's data without stealing it. The
+cost is the rate drop in the Caution above, which is why this view is for the bench.
+
 ## What is not here
 
 - **No output.** Commanding an aircraft would mean *writing* a 37-byte frame to mailbox `0x1c01`
