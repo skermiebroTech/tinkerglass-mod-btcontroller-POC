@@ -25,7 +25,7 @@
 #define TG_BTC_STICK_HI 1684
 #define TG_BTC_MAX_CHANNELS 16
 #define TG_BTC_REPORT_MAX_BYTES 64
-#define TG_BTC_SCAN_S 6
+#define TG_BTC_SCAN_S 8
 #define TG_BTC_STATUS_FILE "status"
 #define TG_BTC_LOG_FILE "btcontroller.log"
 #define TG_BTC_LOG_MAX_BYTES 65536

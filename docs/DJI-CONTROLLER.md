@@ -96,6 +96,7 @@ uplink returns to full rate.
 
 - **No output.** Commanding an aircraft would mean *writing* a 37-byte frame to mailbox `0x1c01`
   with sender tag `0x0e03`, replacing the agent's own forward, plus a failsafe. That is a real
-  flight command and is deliberately out of scope for this read-only proof of concept.
+  flight command. Forwarding a controller's inputs over the goggle link is a **separate mod**,
+  not this one; this mod stays read-only.
 - **No injection or hook.** The mod does not patch, preload or hook `dji_gfsk_agent` or `dji_sys`.
   It only observes.

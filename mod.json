@@ -6,7 +6,7 @@
   },
   "sdk": "^1.1.0",
   "id": "skermiebrotech_btcontroller",
-  "name": "Bluetooth controller",
+  "name": "Bluetooth controller POC",
   "version": "0.1.0",
   "summary": "Watch a Bluetooth LE controller, or the goggles' own radio controller, live on screen.",
   "description": "A proof of concept with two read-only live views. The Bluetooth view brings up the goggles' own Bluetooth radio as a standard LE controller, searches for Bluetooth Low Energy gamepads and radios (for example an ELRS radio in BLE-joystick mode), connects to the one you choose, and reads its HID-over-GATT report. The DJI view reads the goggles' own radio controller: it watches the firmware's stick uplink passively and shows the sticks and switches. The screen shows every channel live as a bar. Both views read only; neither sends anything to a controller or an aircraft. See docs/BLUETOOTH.md and docs/DJI-CONTROLLER.md.",
@@ -43,8 +43,8 @@
   },
   "menu": [
     {
-      "label": "Bluetooth controller",
-      "subtitle": "Connect a BLE gamepad and watch its axes",
+      "label": "Bluetooth controller POC",
+      "subtitle": "Watch a BLE or DJI controller live, read-only",
       "run": "btmon",
       "priority": 300,
       "kind": "app",

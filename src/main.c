@@ -273,8 +273,8 @@ static const char *const HOME_SUB[]  = { "search and connect a BLE gamepad or ra
 
 static void draw_home(tg_ui *ui, int sel) {
     tg_ui_gradient(ui, C_BG_TOP, C_BG_BOT);
-    tg_ui_text(ui, TG_FONT_TITLE, 80, 60, "Bluetooth controller", C_TXT);
-    tg_ui_text(ui, TG_FONT_BODY, 80, 134, "Pick a source to watch live", C_MUT);
+    tg_ui_text(ui, TG_FONT_TITLE, 80, 60, "Bluetooth controller POC", C_TXT);
+    tg_ui_text(ui, TG_FONT_BODY, 80, 134, "Pick a source to watch live  ·  read-only", C_MUT);
 
     int top = 280, rowh = 150, left = 80, right = TG_UI_W - 80;
     for (int i = 0; i < HOME_N; i++) {
@@ -339,7 +339,7 @@ int main(void) {
             snprintf(phase, sizeof phase, "%s", g_phase);
             snprintf(err, sizeof err, "%s", g_prep_err);
             pthread_mutex_unlock(&g_lock);
-            tg_ui_message(ui, "Bluetooth controller", err[0] ? err : phase);
+            tg_ui_message(ui, "Bluetooth controller POC", err[0] ? err : phase);
             if (done) {
                 pthread_join(prep, NULL);
                 if (err[0]) { tg_ui_present(ui); tg_ui_key(ui, 2500); state = S_HOME; continue; }

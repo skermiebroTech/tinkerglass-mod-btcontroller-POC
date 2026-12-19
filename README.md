@@ -1,4 +1,4 @@
-# Bluetooth controller for tinkerglass
+# Bluetooth controller POC for tinkerglass
 
 A proof-of-concept mod for DJI Goggles 3 with
 [tinkerglass](https://github.com/tinkerglass-org/tinkerglass). It shows a controller's channels
@@ -31,6 +31,7 @@ Mod ID: `skermiebrotech_btcontroller`. Licence: AGPL-3.0-or-later.
 - [Development](#development)
 - [Validation](#validation)
 - [Documentation](#documentation)
+- [Credits](#credits)
 - [Open items](#open-items)
 
 ## Requirements
@@ -140,9 +141,24 @@ Not yet validated on hardware:
 - **[docs/DJI-CONTROLLER.md](docs/DJI-CONTROLLER.md)** — the DJI controller uplink: the path, the
   37-byte message, the stick and switch bytes, and the read method.
 
+## Credits
+
+- **[tinkerglass](https://github.com/tinkerglass-org/tinkerglass)** — the platform this mod runs
+  on, its SDK and UI toolkit, and the shared build and release workflows this repo uses.
+- **[tinkerglass-mod-jellyfin](https://github.com/skermiebroTech/tinkerglass-mod-jellyfin)** — the
+  Bluetooth bring-up approach (stop the firmware's Bluetooth daemon, then `hciattach` the chip as
+  a standard controller) comes from this audio mod.
+- **[BlueZ](http://www.bluez.org/)** — the Linux Bluetooth stack and tools (`hciattach`,
+  `hcitool`, `btmgmt`, `bluetoothd`) the mod drives; shipped in the goggles' firmware.
+- **[ELRS](https://www.expresslrs.org/)** and **[EdgeTX](https://edgetx.org/)** — the radio
+  firmware of the controller used to test the Bluetooth view (ELRS **BLE Joystick** mode).
+- The Bluetooth radio is a UNISOC **UWE5622** combo chip; the DJI controller link is received by a
+  Nordic **nRF52810**. These are the goggles' own hardware, documented in `docs/`.
+
 ## Open items
 
 - Drive and validate the Bluetooth picker with the physical buttons.
 - Try a standard BLE HID gamepad, which may send a HID Report Map that needs real parsing.
 - Confirm the DJI switch and dial bytes on a connected aircraft, and label the momentary buttons.
-- Output (sending stick data to an aircraft) is out of scope for this proof of concept.
+- Output — forwarding a controller's inputs over the goggle link to fly an aircraft — is a
+  **separate mod**, not this one. This mod stays read-only.

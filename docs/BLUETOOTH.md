@@ -25,7 +25,9 @@ daemon must let go of it.
 
 ## Bring-up (the "headphone way")
 
-This is the same bring-up the Jellyfin audio mod uses for headphones:
+This is the same bring-up the
+[Jellyfin audio mod](https://github.com/skermiebroTech/tinkerglass-mod-jellyfin) uses for
+headphones:
 
 ```sh
 # 1. free the chip: stop DJI's Bluetooth daemon (it does not respawn)
