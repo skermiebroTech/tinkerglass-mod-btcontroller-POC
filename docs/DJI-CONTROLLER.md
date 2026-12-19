@@ -34,6 +34,10 @@ place in userspace where the controller inputs appear; `dji_gfsk_agent` reads it
 opens `/dev/master_nrf52810_rx` but does not read it). The decoded inputs then travel to `dji_sys`
 as a 37-byte DUSS datagram, which is the message this mod reads.
 
+The last line of the diagram (`dji_sys → dji_sdrs_agent → aircraft`) is a simplification. The real
+downstream route, and why you cannot inject a flight frame at the modem, are in
+[O4-UPLINK.md](O4-UPLINK.md).
+
 ## The 37-byte uplink message
 
 A DUSS datagram, class `0x1c`, sender `0x0e03`, to mailbox `0x1c01`. The agent sends it with
@@ -120,6 +124,7 @@ cost is the rate drop in the Caution above, which is why this view is for the be
 - **No output.** Commanding an aircraft would mean *writing* a 37-byte frame to mailbox `0x1c01`
   with sender tag `0x0e03`, replacing the agent's own forward, plus a failsafe. That is a real
   flight command. Forwarding a controller's inputs over the goggle link is a **separate mod**,
-  not this one; this mod stays read-only.
+  not this one; this mod stays read-only. [O4-UPLINK.md](O4-UPLINK.md) shows that the only plaintext
+  injection point is this `0x1c01` datagram, because the modem link below it is encrypted.
 - **No injection or hook.** The mod does not patch, preload or hook `dji_gfsk_agent` or `dji_sys`.
   It only observes.

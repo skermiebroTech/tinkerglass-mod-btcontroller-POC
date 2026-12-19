@@ -146,6 +146,9 @@ Not yet validated on hardware:
   two stacks, the bring-up, scanning, the connect recipe, and HID-over-GATT.
 - **[docs/DJI-CONTROLLER.md](docs/DJI-CONTROLLER.md)** — the DJI controller uplink: the path, the
   37-byte message, the stick and switch bytes, and the read method.
+- **[docs/O4-UPLINK.md](docs/O4-UPLINK.md)** — where the sticks go to the aircraft: the USB path to
+  the O4 modem, the `0xe07` heartbeat, and why the modem link is encrypted. Read-only research, with
+  the tools in [research/](research).
 
 ## Credits
 
