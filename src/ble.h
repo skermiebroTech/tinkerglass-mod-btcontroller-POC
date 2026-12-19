@@ -3,11 +3,10 @@
  * controller (hci0), search for LE devices, and open / close a connection.
  *
  * Why this is not BlueZ: on this controller the kernel mgmt discovery used by
- * bluetoothd/btmgmt silently drops LE-only advertisers, and a bonded device
- * (e.g. the goggles' own paired headphones) holds the single LE-connection slot,
- * so an L2CAP socket connect returns EBUSY. Raw HCI scanning works, and a
- * direct-HCI LE Create Connection (hcitool lecc) made right after a clean
- * power-cycle gets a connected link that the ATT socket then reuses. This file
+ * bluetoothd/btmgmt silently drops LE-only advertisers, so raw HCI scanning is
+ * used instead. And after the attach the adapter has LE off in the management
+ * layer, so the kernel runs no LE pairing (SMP) and the encrypted link never
+ * forms; bring-up enables LE (bondable, Just Works) to fix that. This file
  * drives the firmware's own command-line tools for exactly those steps.
  * See docs/BLUETOOTH.md. */
 #ifndef BTC_BLE_H
@@ -39,6 +38,10 @@ int ble_connect(const char *addr, int addr_kind);
 
 /* Drop any link to `addr`. */
 void ble_disconnect(const char *addr);
+
+/* Remove the kernel's pairing/bond for `addr` (btmgmt unpair), so the controller
+ * is fully forgotten. Safe to call when no bond exists. */
+void ble_unpair(const char *addr);
 
 /* 1 when `t` has the form AA:BB:CC:DD:EE:FF. */
 int ble_address_ok(const char *t);

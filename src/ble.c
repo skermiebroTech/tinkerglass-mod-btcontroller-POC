@@ -174,6 +174,12 @@ void ble_disconnect(const char *addr) {
     }
 }
 
+void ble_unpair(const char *addr) {
+    if (!addr || !addr[0]) return;
+    char *cmd[] = { (char *)TG_BTC_TOOL_BTMGMT, "unpair", (char *)addr, NULL };
+    run_wait(cmd);
+}
+
 /* Parse one "AA:BB:CC:DD:EE:FF <name>" scan line into out/n (deduplicated). */
 static void scan_add(ble_dev *out, int *n, int max, char *line) {
     if (strlen(line) < 18 || line[17] != ' ') return;   /* not "ADDR <name>" */

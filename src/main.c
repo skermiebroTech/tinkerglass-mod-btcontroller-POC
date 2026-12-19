@@ -80,6 +80,26 @@ static void read_config(void) {
     fclose(f);
 }
 
+/* Remove the saved controller from the config file so the mod stops auto-connecting
+ * to it; any other settings stay. The mod runs as root and the file is root-owned. */
+static void clear_saved_controller(void) {
+    const char *path = getenv("TG_CONFIG_FILE");
+    if (!path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char keep[64][256]; int n = 0; char line[256];
+    while (n < 64 && fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "controller=", 11) || !strncmp(line, "address_kind=", 13)) continue;
+        snprintf(keep[n++], sizeof keep[0], "%s", line);
+    }
+    fclose(f);
+    f = fopen(path, "w");
+    if (!f) { btc_log("forget: could not write config"); return; }
+    for (int i = 0; i < n; i++) fputs(keep[i], f);
+    fclose(f);
+    btc_log("forget: cleared saved controller");
+}
+
 /* ---- shared state ----------------------------------------------------- */
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -178,7 +198,7 @@ static int g_prev[TG_BTC_MAX_CHANNELS];
 /* One live-axis view. labels may be NULL (then "ch N"). */
 static void draw_axes(tg_ui *ui, att_state *src, const char *title, const char *sub,
                       const char *const *labels, const char *unit, const char *waiting,
-                      const char *caution) {
+                      const char *caution, const char *footer) {
     int connected, nchan, chans[TG_BTC_MAX_CHANNELS];
     unsigned char byte0; unsigned long count; char err[96];
     pthread_mutex_lock(&src->lock);
@@ -242,7 +262,7 @@ static void draw_axes(tg_ui *ui, att_state *src, const char *title, const char *
     if (caution)
         tg_ui_text(ui, TG_FONT_SMALL, left, 1080 - 96, caution, C_WARN);
     tg_ui_text(ui, TG_FONT_SMALL, left, 1080 - 56,
-               "BACK  back to the menu     ·     hold BACK  exit", C_MUT);
+               footer ? footer : "BACK  back to the menu     ·     hold BACK  exit", C_MUT);
 }
 
 static void draw_pick(tg_ui *ui, int sel, int ndev) {
@@ -361,13 +381,14 @@ int main(void) {
         } else if (state == S_LIVE) {
             char sub[160];
             snprintf(sub, sizeof sub, "%s  ·  %s", g_target_name[0] ? g_target_name : "(no name)", g_target);
-            draw_axes(ui, &g_ble, "Bluetooth controller", sub, NULL, "reports", "Connecting…", NULL);
+            draw_axes(ui, &g_ble, "Bluetooth controller", sub, NULL, "reports", "Connecting…", NULL,
+                      g_cfg_addr[0] ? "OK  forget this controller     ·     hold BACK  exit" : NULL);
             pthread_mutex_lock(&g_ble.lock); int c = g_ble.connected; pthread_mutex_unlock(&g_ble.lock);
             status(c ? "green" : "amber", c ? "Live" : "Connecting", g_target_name);
         } else { /* S_DJI */
             draw_axes(ui, &g_dji, "DJI controller", "goggles uplink  ·  read-only", gfsk_labels,
                       "frames", "Waiting for the DJI controller",
-                      "This slows the control link to about 20 Hz. Bench use only, not for flight.");
+                      "This slows the control link to about 20 Hz. Bench use only, not for flight.", NULL);
             pthread_mutex_lock(&g_dji.lock); int c = g_dji.connected; pthread_mutex_unlock(&g_dji.lock);
             status(c ? "green" : "amber", c ? "Live" : "Waiting", "DJI sticks");
         }
@@ -408,7 +429,15 @@ int main(void) {
                 state = S_HOME;
             }
         } else if (state == S_LIVE) {
-            if (key == TG_UI_BACK) {
+            if (key == TG_UI_OK && g_cfg_addr[0]) {
+                /* Forget the pinned controller: stop, unpair, clear the config, show the menu. */
+                g_ble_stop = 1; if (ble_on) { pthread_join(ble_t, NULL); ble_on = 0; }
+                ble_unpair(g_target);
+                clear_saved_controller();
+                att_state_init(&g_ble);
+                g_cfg_addr[0] = 0; g_target[0] = 0; g_target_name[0] = 0;
+                home_sel = 0; state = S_HOME;
+            } else if (key == TG_UI_BACK) {
                 g_ble_stop = 1; if (ble_on) { pthread_join(ble_t, NULL); ble_on = 0; }
                 att_state_init(&g_ble);
                 if (g_cfg_addr[0]) break;   /* configured mode has no menu to return to */

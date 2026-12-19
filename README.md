@@ -61,6 +61,10 @@ To skip the search, set the controller on the mod's page:
   opens this view at once.
 - **Address kind** — `public` for most controllers; try `random` if a direct connect times out.
 
+When a controller is pinned this way, press **OK** on the live view to **forget** it: the mod
+unpairs it, clears the saved address, and returns to the menu, so the next launch starts at the
+menu instead of reconnecting.
+
 While this view runs, the firmware's own Bluetooth daemon is stopped, so Bluetooth audio does not
 work until the goggles restart. The channel labels are generic (`ch 0`, `ch 1`, …): the meaning
 of each channel depends on the radio and its mix, so the mod does not guess it. Full detail is in
