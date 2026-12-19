@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -16,6 +17,7 @@
 #define BTPROTO_L2CAP  0
 #define SOL_BT         274
 #define BT_SECURITY    4
+#define BT_SEC_LOW     1
 #define BT_SEC_MEDIUM  2
 
 typedef struct { uint8_t b[6]; } bdaddr_t;
@@ -85,11 +87,14 @@ static void decode(att_state *st, const uint8_t *p, int n) {
     pthread_mutex_unlock(&st->lock);
 }
 
-int att_run(const char *addr, int addr_kind, att_state *st, volatile int *stop) {
+/* Open an encrypted ATT (L2CAP CID 4) channel to addr. Returns the fd, or -1 with
+ * st->err set. A failed connect leaves the socket unusable, so each try uses a
+ * fresh socket. */
+static int att_connect(const char *addr, int addr_kind, int level, att_state *st) {
     int fd = socket(AF_BT, SOCK_SEQPACKET, BTPROTO_L2CAP);
     if (fd < 0) { snprintf(st->err, sizeof st->err, "socket: %s", strerror(errno)); return -1; }
 
-    struct bt_security sec = { BT_SEC_MEDIUM, 0 };
+    struct bt_security sec = { (uint8_t)level, 0 };
     setsockopt(fd, SOL_BT, BT_SECURITY, &sec, sizeof sec);
 
     struct sockaddr_l2 src;
@@ -107,7 +112,25 @@ int att_run(const char *addr, int addr_kind, att_state *st, volatile int *stop) 
     if (connect(fd, (struct sockaddr *)&dst, sizeof dst) < 0) {
         snprintf(st->err, sizeof st->err, "connect: %s", strerror(errno)); close(fd); return -1;
     }
-    btc_log("att connected + encrypted to %s", addr);
+    return fd;
+}
+
+int att_run(const char *addr, int addr_kind, att_state *st, volatile int *stop) {
+    /* Right after the ACL link comes up, the encrypted channel can be refused for
+     * a moment while security is set up; retry a few times before giving up. If an
+     * encrypted channel is refused outright (e.g. a stale bond on the peer), fall
+     * back to an unencrypted one, which is enough for a controller that does not
+     * encrypt its reports. */
+    int fd = -1, level = BT_SEC_MEDIUM;
+    for (int tries = 0; tries < 6 && !*stop; tries++) {
+        if (tries == 4) level = BT_SEC_LOW;   /* last resort after MEDIUM keeps failing */
+        fd = att_connect(addr, addr_kind, level, st);
+        if (fd >= 0) break;
+        struct timeval d = { 0, 400000 };
+        select(0, NULL, NULL, NULL, &d);
+    }
+    if (fd < 0) return -1;   /* st->err set by att_connect */
+    btc_log("att connected to %s (%s)", addr, level == BT_SEC_LOW ? "no encryption" : "encrypted");
 
     /* A timeout so setup never blocks forever if the server goes quiet. */
     struct timeval tv = { 2, 0 };
