@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,17 +72,14 @@ static int has_path(const char *p) { return access(p, F_OK) == 0; }
 
 /* Stop the firmware's own Bluetooth daemon so the chip is free for the kernel. */
 static void stop_dji_bt(void) {
-    FILE *f = popen("pidof " TG_BTC_DJI_BT_APP " 2>/dev/null", "r");
-    if (!f) return;
-    char line[256] = "";
-    if (fgets(line, sizeof line, f)) {
-        for (char *p = line, *end; ; p = end) {
-            long pid = strtol(p, &end, 10);
-            if (end == p) break;
-            if (pid > 0) kill((pid_t)pid, SIGTERM);
-        }
+    char buf[256];
+    char *argv[] = { "pidof", (char *)TG_BTC_DJI_BT_APP, NULL };
+    if (btc_capture(argv, buf, sizeof buf) <= 0) return;
+    for (char *p = buf, *end; ; p = end) {
+        long pid = strtol(p, &end, 10);
+        if (end == p) break;
+        if (pid > 0) kill((pid_t)pid, SIGTERM);
     }
-    pclose(f);
 }
 
 int ble_bringup(char *err, size_t cap) {
@@ -141,58 +139,79 @@ int ble_connect(const char *addr, int addr_kind) {
 
 void ble_disconnect(const char *addr) {
     /* Find the ACL handle of this address and drop it. */
-    char cmd[128];
-    snprintf(cmd, sizeof cmd, "%s con 2>/dev/null", TG_BTC_TOOL_HCITOOL);
-    FILE *f = popen(cmd, "r");
-    if (!f) return;
-    char line[256], want[18];
-    snprintf(want, sizeof want, "%s", addr);
-    while (fgets(line, sizeof line, f)) {
-        char up[18] = "";
-        for (int i = 0; i < 17 && addr[i]; i++) up[i] = (char)toupper((unsigned char)addr[i]);
-        if (!strstr(line, up) && !strstr(line, want)) continue;
+    char buf[1024];
+    char *argv[] = { (char *)TG_BTC_TOOL_HCITOOL, "con", NULL };
+    if (btc_capture(argv, buf, sizeof buf) <= 0) return;
+    char up[18] = "";
+    for (int i = 0; i < 17 && addr[i]; i++) up[i] = (char)toupper((unsigned char)addr[i]);
+    for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n")) {
+        if (!strstr(line, up) && !strstr(line, addr)) continue;
         char *h = strstr(line, "handle ");
         if (!h) continue;
-        int handle = atoi(h + 7);
-        char hs[16]; snprintf(hs, sizeof hs, "%d", handle);
+        char hs[16]; snprintf(hs, sizeof hs, "%d", atoi(h + 7));
         char *dc[] = { (char *)TG_BTC_TOOL_HCITOOL, "ledc", hs, NULL };
         run_wait(dc);
     }
-    pclose(f);
+}
+
+/* Parse one "AA:BB:CC:DD:EE:FF <name>" scan line into out/n (deduplicated). */
+static void scan_add(ble_dev *out, int *n, int max, char *line) {
+    if (strlen(line) < 18 || line[17] != ' ') return;   /* not "ADDR <name>" */
+    char addr[18];
+    memcpy(addr, line, 17); addr[17] = 0;
+    if (!ble_address_ok(addr)) return;
+    char *name = line + 18;
+    name[strcspn(name, "\r\n")] = 0;
+    int unknown = (strcmp(name, "(unknown)") == 0);
+    int at = -1;
+    for (int i = 0; i < *n; i++) if (strcasecmp(out[i].addr, addr) == 0) { at = i; break; }
+    if (at < 0) {
+        if (*n >= max) return;
+        at = (*n)++;
+        snprintf(out[at].addr, sizeof out[at].addr, "%s", addr);
+        out[at].name[0] = 0;
+    }
+    if (!unknown && out[at].name[0] == 0)
+        snprintf(out[at].name, sizeof out[at].name, "%s", name);
 }
 
 int ble_scan(ble_dev *out, int max, int secs) {
-    le_scan_off();   /* clear any stuck scan state so lescan can start */
-    char cmd[160], ss[8];
-    snprintf(ss, sizeof ss, "%d", secs);
-    snprintf(cmd, sizeof cmd, "%s %s %s lescan --duplicates 2>/dev/null",
-             TG_BTC_TOOL_TIMEOUT, ss, TG_BTC_TOOL_HCITOOL);
-    FILE *f = popen(cmd, "r");
-    if (!f) { le_scan_off(); return -1; }
-    int n = 0;
-    char line[256];
-    while (fgets(line, sizeof line, f)) {
-        /* a scan line is "AA:BB:CC:DD:EE:FF <name>"; check only the 17-char prefix
-         * (ble_address_ok needs an exact length, so test a copy of the prefix) */
-        if (strlen(line) < 18 || line[17] != ' ') continue;
-        char addr[18];
-        memcpy(addr, line, 17); addr[17] = 0;
-        if (!ble_address_ok(addr)) continue;
-        char *name = line + 18;
-        name[strcspn(name, "\r\n")] = 0;
-        int unknown = (strcmp(name, "(unknown)") == 0);
-        int at = -1;
-        for (int i = 0; i < n; i++) if (strcasecmp(out[i].addr, addr) == 0) { at = i; break; }
-        if (at < 0) {
-            if (n >= max) continue;
-            at = n++;
-            snprintf(out[at].addr, sizeof out[at].addr, "%s", addr);
-            out[at].name[0] = 0;
+    le_scan_off();         /* clear any stuck scan state so lescan can start */
+    wait_ms(300);
+    /* Spawn hcitool directly (not via popen/sh: the shell cannot find the tools
+     * under the mod's launch environment). Read for `secs`, then stop it. */
+    char *argv[] = { (char *)TG_BTC_TOOL_HCITOOL, "lescan", "--duplicates", NULL };
+    int child = 0;
+    int fd = btc_spawn(argv, &child);
+    if (fd < 0) { le_scan_off(); return -1; }
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+
+    int n = 0, accn = 0;
+    char acc[8192];
+    long elapsed = 0;
+    while (elapsed < (long)secs * 1000) {
+        struct pollfd pf = { fd, POLLIN, 0 };
+        int r = poll(&pf, 1, 200);
+        elapsed += 200;
+        if (r <= 0) continue;
+        int k = (int)read(fd, acc + accn, sizeof acc - 1 - accn);
+        if (k <= 0) { if (k == 0) break; continue; }
+        accn += k;
+        char *start = acc, *nl;
+        while ((nl = memchr(start, '\n', (size_t)(acc + accn - start)))) {
+            *nl = 0;
+            scan_add(out, &n, max, start);
+            start = nl + 1;
         }
-        if (!unknown && out[at].name[0] == 0)
-            snprintf(out[at].name, sizeof out[at].name, "%s", name);
+        accn -= (int)(start - acc);
+        memmove(acc, start, (size_t)accn);
+        if (accn >= (int)sizeof acc - 1) accn = 0;
     }
-    pclose(f);
+    close(fd);
+    kill((pid_t)child, SIGTERM);
+    for (int i = 0; i < 10 && waitpid((pid_t)child, NULL, WNOHANG) == 0; i++) wait_ms(50);
+    kill((pid_t)child, SIGKILL);
+    waitpid((pid_t)child, NULL, 0);
     le_scan_off();   /* leave scan off so the following connect is not blocked */
     /* stable partition: named devices first, order preserved within each group */
     ble_dev tmp[64];

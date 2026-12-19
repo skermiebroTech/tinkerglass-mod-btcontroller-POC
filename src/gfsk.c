@@ -101,14 +101,10 @@ static void parse_line(const char *line, att_state *st) {
 }
 
 static pid_t get_agent_pid(void) {
-    char cmd[128];
-    snprintf(cmd, sizeof cmd, "pidof %s 2>/dev/null", TG_BTC_GFSK_AGENT);
-    FILE *f = popen(cmd, "r");
-    if (!f) return 0;
     char buf[64] = "";
-    pid_t pid = (fgets(buf, sizeof buf, f)) ? (pid_t)atoi(buf) : 0;
-    pclose(f);
-    return pid;
+    char *argv[] = { "pidof", (char *)TG_BTC_GFSK_AGENT, NULL };
+    if (btc_capture(argv, buf, sizeof buf) <= 0) return 0;
+    return (pid_t)atoi(buf);
 }
 
 /* fork strace on the agent; return its stdout+stderr read fd, set *child. */
