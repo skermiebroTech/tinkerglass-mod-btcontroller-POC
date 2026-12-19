@@ -15,6 +15,7 @@
     "tool_insmod": "insmod",
     "tool_timeout": "timeout",
     "att_cid": 4,
+    "io_cap": "3",
     "report_handle": 39,
     "gfsk_agent": "dji_gfsk_agent",
     "tool_strace": "strace",

@@ -82,6 +82,25 @@ static void stop_dji_bt(void) {
     }
 }
 
+/* The kernel only drives LE pairing (SMP) when LE is enabled in the management
+ * layer. Without it the link still comes up, but no pairing request is ever sent
+ * and the encrypted GATT channel never forms. Also make the adapter bondable with
+ * a Just Works IO capability. These settings persist across the power-cycles in
+ * ble_reset, so set them once at bring-up. */
+static void le_mgmt_setup(void) {
+    char secs[] = "4";
+    char *off[]   = { (char *)TG_BTC_TOOL_TIMEOUT, secs, (char *)TG_BTC_TOOL_BTMGMT, "power", "off", NULL };
+    char *le[]    = { (char *)TG_BTC_TOOL_TIMEOUT, secs, (char *)TG_BTC_TOOL_BTMGMT, "le", "on", NULL };
+    char *bond[]  = { (char *)TG_BTC_TOOL_TIMEOUT, secs, (char *)TG_BTC_TOOL_BTMGMT, "bondable", "on", NULL };
+    char *iocap[] = { (char *)TG_BTC_TOOL_TIMEOUT, secs, (char *)TG_BTC_TOOL_BTMGMT, "io-cap", (char *)TG_BTC_IO_CAP, NULL };
+    char *on[]    = { (char *)TG_BTC_TOOL_TIMEOUT, secs, (char *)TG_BTC_TOOL_BTMGMT, "power", "on", NULL };
+    run_wait(off);
+    run_wait(le);
+    run_wait(bond);
+    run_wait(iocap);
+    run_wait(on);
+}
+
 int ble_bringup(char *err, size_t cap) {
     if (cap) err[0] = 0;
     stop_dji_bt();
@@ -99,6 +118,7 @@ int ble_bringup(char *err, size_t cap) {
         for (int i = 0; i < 60 && !has_path(TG_BTC_BT_HCI); i++) wait_ms(250);
         if (!has_path(TG_BTC_BT_HCI)) { snprintf(err, cap, "The Bluetooth radio did not start"); return -1; }
     }
+    le_mgmt_setup();
     btc_log("bring-up ok (hci up)");
     return 0;
 }

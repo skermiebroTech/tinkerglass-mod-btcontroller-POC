@@ -15,6 +15,7 @@
 #define TG_BTC_TOOL_INSMOD "insmod"
 #define TG_BTC_TOOL_TIMEOUT "timeout"
 #define TG_BTC_ATT_CID 4
+#define TG_BTC_IO_CAP "3"
 #define TG_BTC_REPORT_HANDLE 39
 #define TG_BTC_GFSK_AGENT "dji_gfsk_agent"
 #define TG_BTC_TOOL_STRACE "strace"
